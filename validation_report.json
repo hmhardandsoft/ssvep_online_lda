@@ -1,0 +1,151 @@
+{
+  "source_commit": "448e618726c93ae48bffa2a49577202bce1a70d1",
+  "unit_tests_run": 62,
+  "unit_tests_passed": true,
+  "dependency_lock_check": "uv lock --check --offline passed",
+  "smoke_run": "online_results/validation_default",
+  "smoke_completed": true,
+  "smoke_config": {
+    "task_m": 4,
+    "method": "Aug_FB_LDA",
+    "fs": 2000,
+    "window_size": 200,
+    "decimation": 2,
+    "eeg_channels": [
+      0,
+      2,
+      3,
+      4,
+      5,
+      6
+    ],
+    "enable_rereference": false,
+    "reference_channels": [
+      1,
+      7
+    ],
+    "enable_notch": true,
+    "notch_hz": 50.0,
+    "notch_q": 30.0,
+    "filter_order": 4,
+    "bands": [
+      [
+        5.0,
+        95.0
+      ],
+      [
+        12.0,
+        95.0
+      ],
+      [
+        19.0,
+        95.0
+      ],
+      [
+        27.0,
+        95.0
+      ],
+      [
+        35.0,
+        95.0
+      ],
+      [
+        43.0,
+        95.0
+      ],
+      [
+        51.0,
+        95.0
+      ],
+      [
+        59.0,
+        95.0
+      ],
+      [
+        67.0,
+        95.0
+      ],
+      [
+        75.0,
+        95.0
+      ]
+    ],
+    "training_blocks": 10,
+    "max_extra_blocks": 2,
+    "train_cue_seconds": [
+      5.0,
+      5.0
+    ],
+    "skip_seconds": 1.0,
+    "min_samples": 20,
+    "online_mode": "cued",
+    "test_trials_per_target": 8,
+    "online_cue_seconds": [
+      3.0,
+      5.0
+    ],
+    "test_warmup_seconds": 0.5,
+    "feedback": true,
+    "timing_diagnostics": true,
+    "refresh_rate": 120,
+    "frequency": 10.0,
+    "ring_seconds": 120.0,
+    "catchup_max_seconds": 0.02,
+    "catchup_hold_seconds": 0.25,
+    "max_prediction_lag_seconds": 0.1,
+    "fit_timeout_seconds": 90.0,
+    "no_data_timeout_seconds": 3.0,
+    "seed": 20261104
+  },
+  "protocol_validation": {
+    "passed": true,
+    "errors": [],
+    "training_trials": 40,
+    "testing_trials": 32,
+    "completed_targets": {
+      "3": 8,
+      "2": 8,
+      "4": 8,
+      "1": 8
+    }
+  },
+  "feedback_validation": {
+    "schema_version": 1,
+    "checked_frames": 15368,
+    "unscored_or_invalid_frames": 32,
+    "invalid_segments": 0,
+    "verification_complete": true,
+    "frame_mismatches": [],
+    "segment_mismatches": [],
+    "passed": true,
+    "basis": "Independent held-label integration of predictions.json; excludes no switch interval."
+  },
+  "frozen_methods": [
+    "Aug_FB_LDA"
+  ],
+  "prediction_count": 5131,
+  "physical_display_timing_verified": false,
+  "amplifier_connection_tested": false,
+  "file_sha256": {
+    "acquisition_device.py": "6bbe500ebbe7ff7c88b6a433db034ab60c9012cceeb46d6987b683a0f80eb266",
+    "export_render_trace_windows.py": "9bbbdc2329b931b7e9325283821448352ee7e9e7ed016c52dbc7c85c805cc2f9",
+    "feedback_progress.py": "23ecb68df895e168f2de82e9972837aea99bb56d83a7ab51835c334d2f6b56fa",
+    "online_core.py": "641de1291f16f80dbf910d2ca839798cd0a131a0c5bcab2067baa989adbad0f6",
+    "online_experiment.py": "de161b33d15a4fa18f8b03463ea5519ee402ae4885d55a9d9e50dae649e06a88",
+    "pipeline_diagnostics.py": "d99549e19bc4c5399ae5cff19e1141b730dc63e5f4f2364f3c70b9784e91ec68",
+    "render_trace.py": "2a2a00f1fe934ea680d0764b3e44da1c85f518b29b597dc1b878efdbdebba0bd",
+    "SSVEP_stimulator.py": "05eb573ab35c5b46ba534515592782ce3cb21855db8b5fa42717099d3c530d85",
+    "test_feedback_progress.py": "88dcbf5927a218315e0882fd288ec656a6cbf057f9105f2ca07d3066d5504a84",
+    "test_lda_protocol.py": "88f7fd3f065077c484df2d13d1508ac49ced1a169a03578097457200231ca71f",
+    "test_online_experiment.py": "23d9f005b383dc82b3541119830bbc83786583e6f2965c042f72b431f9173a07",
+    "test_pipeline_diagnostics.py": "4b2eaabe2b1f56b2d58f79eb247e888462794aa4ff516b1b4d9b119c69d47b7e",
+    "test_protocol_audit.py": "773872e26e83d59e60ba70f1912734dee2499748584270bb98dd7d287f7023f5",
+    "test_render_trace.py": "1ecbb2a4a4c0536678955ecd1a12cb5c02ea44d411911a6c6421a8ef5640fc3e",
+    "test_switch_accuracy.py": "e04926f0fd4bc950b800342edb70fdc4415a44a65ae3ce119ccba0aa6b34f315",
+    "test_timing_diagnostics.py": "221521df4112175e843b147ff42e3664d9569897865ebad760d05ff1a6495402",
+    "timing_diagnostics.py": "8101ee68d8d92d3e08a78055de9c9f9cc4480d8b847bbabf37bd16417acc1f6c",
+    "util.py": "439a1d7b661c06bbc9e438926352d662cbcf75ea54bc8684ca0bdb6769a16bac",
+    "verify_feedback_run.py": "e2d05a30baf14f5f4f5455369b754185c84cf87893f880df6214c24bb35cc8b3",
+    "verify_protocol_run.py": "9bf2af282ef6deb9d4e23c1974e4a4703530bafdcbf21f3be48e329c66b244a3"
+  }
+}
