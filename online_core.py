@@ -5,6 +5,7 @@ All public sample indices refer to the original 2000 Hz stream, stop exclusive.
 """
 from dataclasses import dataclass, asdict
 from collections import deque
+from gc_runtime import GC_POLICIES
 import numpy as np
 from scipy.signal import butter, iirnotch, tf2sos, sosfilt
 from sklearn.discriminant_analysis import LinearDiscriminantAnalysis
@@ -57,13 +58,17 @@ class Config:
     test_warmup_seconds: float = .5
     feedback: bool = True
     timing_diagnostics: bool = True
+    gc_policy: str = 'stimulus_paused'
     refresh_rate: int = 120
     frequency: float = 10.
     ring_seconds: float = 120.
     catchup_max_seconds: float = .02
     catchup_hold_seconds: float = .25
     max_prediction_lag_seconds: float = .1
-    fit_timeout_seconds: float = 90.
+    fit_timeout_seconds: float = 600.
+    fit_threads: int = 1
+    save_full_model: bool = True
+    fit_shutdown_seconds: float = 5.
     no_data_timeout_seconds: float = 3.
     seed: int = 20261104
 
@@ -82,6 +87,8 @@ class Config:
         self.window_size = int(round(samples))
 
     def validate(self):
+        if self.gc_policy not in GC_POLICIES:
+            raise ValueError('gc_policy must be default, precollect or stimulus_paused')
         if not isinstance(self.timing_diagnostics, bool):
             raise ValueError("timing_diagnostics must be true or false")
         if self.fs != 2000 or self.task_m != 4 or self.method not in METHODS:
@@ -128,8 +135,14 @@ class Config:
                self.catchup_hold_seconds, self.max_prediction_lag_seconds,
                self.fit_timeout_seconds, self.no_data_timeout_seconds) <= 0:
             raise ValueError("Timing values must be positive")
-        if self.ring_seconds <= self.fit_timeout_seconds + 5:
-            raise ValueError("Ring must exceed fit timeout by at least 5 s")
+        if not np.isfinite(self.ring_seconds) or self.ring_seconds <= self.window_size/self.fs + 1:
+            raise ValueError("Ring must exceed one window plus 1 s")
+        if type(self.fit_threads) is not int or self.fit_threads < 1:
+            raise ValueError("fit_threads must be a positive integer")
+        if type(self.save_full_model) is not bool:
+            raise ValueError("save_full_model must be boolean")
+        if not np.isfinite(self.fit_shutdown_seconds) or self.fit_shutdown_seconds <= 0:
+            raise ValueError("fit_shutdown_seconds must be positive and finite")
         return self
 
     @property
@@ -337,12 +350,19 @@ class EdgeModelBank:
         return bool(np.all(self.counts >= self.cfg.min_samples) and
                     (self.cfg.lda_score_mode == "in_sample" or self._oof_assignment() is not None))
 
-    def fit(self):
+    def fit(self, before_fit=None, after_fit=None):
         if self.frozen or not self.ready():
             raise RuntimeError("Fit requires an unfrozen bank and sufficient epochs" +
                                (f" and {self.cfg.lda_oof_folds} usable segment folds per class/edge"
                                 if self.cfg.lda_score_mode == "oof" else ""))
         cfg = self.cfg
+        def fit_model(x, y):
+            if before_fit is not None:
+                before_fit()
+            model = LinearDiscriminantAnalysis(solver="lsqr", shrinkage="auto").fit(x, y)
+            if after_fit is not None:
+                after_fit()
+            return model
         assignment = self._oof_assignment() if cfg.lda_score_mode == "oof" else {}
         self.stacking["segment_folds"] = [dict(segment=s, label_zero_based=self.segment_labels[s], fold=f)
                                            for s, f in sorted(assignment.items())]
@@ -357,19 +377,18 @@ class EdgeModelBank:
                     oof = np.full((len(x), cfg.task_m), np.nan)
                     for fold in range(cfg.lda_oof_folds):
                         held = fold_ids == fold
-                        fold_model = LinearDiscriminantAnalysis(solver="lsqr", shrinkage="auto").fit(flat[~held], y[~held])
+                        fold_model = fit_model(flat[~held], y[~held])
                         oof[held] = decision_columns(fold_model, flat[held])
                     if not np.isfinite(oof).all():
                         raise RuntimeError("Incomplete or nonfinite OOF decision scores")
                     stacked.append(oof)
                 # Deployment uses all calibration data; fold models are discarded.
-                model = LinearDiscriminantAnalysis(solver="lsqr", shrinkage="auto").fit(flat, y)
+                model = fit_model(flat, y)
                 if cfg.lda_score_mode == "in_sample":
                     stacked.append(decision_columns(model, flat))
                 models.append(model)
             # Score source is selected explicitly; online prediction is shared.
-            final = LinearDiscriminantAnalysis(solver="lsqr", shrinkage="auto").fit(
-                np.concatenate(stacked, axis=1), y)
+            final = fit_model(np.concatenate(stacked, axis=1), y)
             self.banks.append((models, final))
         self.frozen = True
         self.samples = self.labels = self.groups = None

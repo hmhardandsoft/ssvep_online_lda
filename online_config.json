@@ -74,7 +74,7 @@
   "lda_oof_folds": 5,
   "lda_score_mode": "in_sample",
   "online_mode": "cued",
-  "test_warmup_seconds": 0.5,
+  "test_warmup_seconds": 0,
   "online_cue_seconds": [
     3.0,
     5.0
@@ -86,9 +86,13 @@
   "catchup_max_seconds": 0.02,
   "catchup_hold_seconds": 0.25,
   "max_prediction_lag_seconds": 0.1,
-  "fit_timeout_seconds": 90.0,
+  "fit_timeout_seconds": 600.0,
+  "fit_threads": 1,
+  "save_full_model": true,
+  "fit_shutdown_seconds": 5.0,
   "no_data_timeout_seconds": 3.0,
   "seed": 20261104,
   "timing_diagnostics": true,
+  "gc_policy": "stimulus_paused",
   "test_trials_per_target": 8
 }

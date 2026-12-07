@@ -20,6 +20,15 @@ COLUMNS = BASE_COLUMNS + DRAW_STEPS + ('draw_cpu_start', 'draw_cpu_end')
 INDEX = {name: i for i, name in enumerate(COLUMNS)}
 
 
+def interval_scope(previous, current):
+    """Separate uninterrupted stimulus intervals from entry/exit and blank time."""
+    flicker = ('training', 'test_warmup', 'online')
+    a, b = previous['stage'] in flicker, current['stage'] in flicker
+    if a and b and previous.get('stimulus_id') == current.get('stimulus_id'):
+        return 'stimulus'
+    return 'transition' if a or b else 'non_stimulus'
+
+
 def interval_parts(previous, current):
     """Partition swap(n-1)..swap(n), including both iterations and residual gaps."""
     p, c = previous, current
@@ -71,6 +80,9 @@ class TimingDiagnostics:
         self.chunks = []
         self.count = 0
         self.frame = -1
+        self.stage = 'waiting'
+        self.presented_stage = 'waiting'
+        self.last_swap_time = None
         self.row = None
         self.gc_events = []
         self.window_events = []
@@ -115,15 +127,28 @@ class TimingDiagnostics:
         self.mark('frame_log_end')
         self.mark('diagnostic_end')
 
+    def presented(self, stage, timestamp):
+        # Track even with probes disabled: the GC controller uses this boundary.
+        self.presented_stage = stage
+        self.last_swap_time = timestamp
+
     def _on_gc(self, phase, info):
         t = time.perf_counter()
         key = (threading.get_ident(), info['generation'])
         if phase == 'start':
-            self.gc_starts[key] = (t, self.frame)
+            self.gc_starts[key] = (t, self.frame, self.stage, self.presented_stage,
+                                   self.last_swap_time, gc.isenabled())
         elif phase == 'stop':
-            start, frame = self.gc_starts.pop(key, (t, self.frame))
+            start, frame, stage, presented, swapped, enabled = self.gc_starts.pop(
+                key, (t, self.frame, self.stage, self.presented_stage,
+                      self.last_swap_time, gc.isenabled()))
             self.gc_events.append(dict(start=start, stop=t, generation=info['generation'],
                 frame_at_start=frame, frame_at_stop=self.frame, thread_id=key[0],
+                thread_native_id=threading.get_native_id(), stage=self.stage,
+                stage_at_start=stage, presented_stage_at_start=presented,
+                presented_stage_at_stop=self.presented_stage, last_swap_at_start=swapped,
+                automatic_gc_enabled=gc.isenabled(), automatic_gc_enabled_at_start=enabled,
+                counts=gc.get_count(), stats=gc.get_stats(),
                 collected=info.get('collected', 0), uncollectable=info.get('uncollectable', 0)))
 
     def attach(self, glfw=None, window=None):
@@ -191,6 +216,9 @@ class TimingDiagnostics:
                     a, b = previous['swap_after'], current['swap_after']
                     anomalies.append(dict(frame=int(current['frame']),
                         stage=indexed[int(current['frame'])]['stage'],
+                        previous_stage=indexed[int(previous['frame'])]['stage'],
+                        interval_scope=interval_scope(indexed[int(previous['frame'])],
+                                                      indexed[int(current['frame'])]),
                         test_id=indexed[int(current['frame'])].get('test_id', 0),
                         method=indexed[int(current['frame'])].get('method'),
                         previous_test_id=indexed[int(previous['frame'])].get('test_id', 0),
@@ -210,6 +238,8 @@ class TimingDiagnostics:
             numeric_buffer_bytes=sum(c.nbytes for c in self.chunks),
             gc_event_count=len(self.gc_events), window_event_count=len(self.window_events),
             long_interval_count=len(anomalies),
+            long_interval_count_by_scope={scope: sum(a['interval_scope'] == scope for a in anomalies)
+                for scope in ('stimulus', 'transition', 'non_stimulus')},
             long_interval_count_by_test={str(test_id): sum(
                 a['test_id'] == test_id or a['previous_test_id'] == test_id for a in anomalies)
                 for test_id in sorted({f.get('test_id', 0) for f in frames}) if test_id},

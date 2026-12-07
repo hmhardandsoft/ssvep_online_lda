@@ -1,0 +1,564 @@
+{
+  "base_commit": "9a3323b",
+  "date": "2026-12-03",
+  "scope": "Process-isolated LDA fitting with continuous causal filtering",
+  "unit_tests": {
+    "tests": 82,
+    "passed": true,
+    "errors": 0,
+    "failures": 0,
+    "runner_note": "Workspace temporary directories use inherited ACLs; spawn runs module targets."
+  },
+  "smoke_runs": {
+    "100": {
+      "exitcode": 0,
+      "completed": true,
+      "error": null,
+      "lifecycle": {
+        "task_id": "5ce878f38304476aa6d1ca689d0b7ddf",
+        "events": {
+          "snapshot_started": 323470.2353184,
+          "snapshot_sealed": 323470.2384755,
+          "fit_started": 323470.321519,
+          "fit_finished": 323470.3465587,
+          "compact_verified": 323470.3609655,
+          "archive_finished": 323470.3662149,
+          "training_storage_released": 323470.3843373,
+          "worker_finished": 323470.38434,
+          "worker_exited": 323470.4847693,
+          "model_load_started": 323470.4852195,
+          "model_installed": 323470.4929128
+        },
+        "completed_models": 8,
+        "fitter_exitcode": 0,
+        "test_ready_time": 323470.7680934,
+        "online_start": 323471.534834,
+        "error": null
+      },
+      "temporary_input_exists": false,
+      "verify_protocol_run": {
+        "passed": true,
+        "errors": [],
+        "training_trials": 4,
+        "testing_trials": 4,
+        "completed_targets": {
+          "1": 1,
+          "2": 1,
+          "3": 1,
+          "4": 1
+        }
+      },
+      "verify_feedback_run": {
+        "schema_version": 1,
+        "checked_frames": 1948,
+        "unscored_or_invalid_frames": 4,
+        "invalid_segments": 0,
+        "verification_complete": true,
+        "frame_mismatches": [],
+        "segment_mismatches": [],
+        "passed": true,
+        "basis": "Independent held-label integration of predictions.json; excludes no switch interval."
+      },
+      "directory": "online_results\\fit_architecture_validation\\final_100"
+    },
+    "500": {
+      "exitcode": 0,
+      "completed": true,
+      "error": null,
+      "lifecycle": {
+        "task_id": "17fa6540cbd840c19737e9a285e090a9",
+        "events": {
+          "snapshot_started": 323470.6176988,
+          "snapshot_sealed": 323470.6225002,
+          "fit_started": 323470.7026151,
+          "fit_finished": 323470.9210865,
+          "compact_verified": 323470.93765,
+          "archive_finished": 323470.9388982,
+          "training_storage_released": 323470.9647652,
+          "worker_finished": 323470.9647702,
+          "worker_exited": 323471.1411408,
+          "model_load_started": 323471.1425311,
+          "model_installed": 323471.1507739
+        },
+        "completed_models": 8,
+        "fitter_exitcode": 0,
+        "test_ready_time": 323471.4327043,
+        "online_start": 323472.2074084,
+        "error": null
+      },
+      "temporary_input_exists": false,
+      "verify_protocol_run": {
+        "passed": true,
+        "errors": [],
+        "training_trials": 4,
+        "testing_trials": 4,
+        "completed_targets": {
+          "1": 1,
+          "4": 1,
+          "3": 1,
+          "2": 1
+        }
+      },
+      "verify_feedback_run": {
+        "schema_version": 1,
+        "checked_frames": 1993,
+        "unscored_or_invalid_frames": 4,
+        "invalid_segments": 0,
+        "verification_complete": true,
+        "frame_mismatches": [],
+        "segment_mismatches": [],
+        "passed": true,
+        "basis": "Independent held-label integration of predictions.json; excludes no switch interval."
+      },
+      "directory": "online_results\\fit_architecture_validation\\final_500"
+    },
+    "timeout": {
+      "exitcode": 1,
+      "completed": false,
+      "error": "Model fit exceeded configured timeout Fitting worker exited 1",
+      "lifecycle": {
+        "task_id": "86a9eb552e9546c19c4a54877e6ecf9c",
+        "events": {
+          "snapshot_started": 323470.6163924,
+          "snapshot_sealed": 323470.6214038,
+          "fit_started": 323470.7070013,
+          "fit_finished": null,
+          "compact_verified": null,
+          "archive_finished": null,
+          "training_storage_released": null,
+          "worker_finished": null,
+          "worker_exited": null,
+          "model_load_started": null,
+          "model_installed": null
+        },
+        "completed_models": 0,
+        "fitter_exitcode": 1,
+        "test_ready_time": null,
+        "online_start": null,
+        "error": "Model fit exceeded configured timeout Fitting worker exited 1"
+      },
+      "temporary_input_exists": false,
+      "directory": "online_results\\fit_architecture_validation\\final_timeout"
+    }
+  },
+  "real_500ms_compact_equivalence": {
+    "source": "online_results\\fit_benchmark_500ms_in_sample_ac6501\\frozen_model.joblib",
+    "window_ms": 500.0,
+    "channels": 6,
+    "bands": 10,
+    "verified_epochs": 64,
+    "counts": [
+      [
+        4,
+        4,
+        4,
+        4
+      ],
+      [
+        4,
+        4,
+        4,
+        4
+      ],
+      [
+        4,
+        4,
+        4,
+        4
+      ],
+      [
+        4,
+        4,
+        4,
+        4
+      ]
+    ],
+    "max_absolute_score_difference": 3.197442310920451e-14,
+    "labels_identical": true,
+    "original_bytes": 2887895526,
+    "compact_bytes": 3886974,
+    "validation_seconds": 1.4571553000132553
+  },
+  "limitations": [
+    "No amplifier connection or physical display timing tested.",
+    "Smoke protocols use one channel, one band, four training trials and four test trials.",
+    "Saved-data full workload uses accelerated training replay and synthetic input during fitting; it is not a new subject accuracy evaluation."
+  ],
+  "full_500ms_workload": {
+    "source": "online_results\\20261203_045218_076912_ac6501",
+    "config": {
+      "task_m": 4,
+      "method": "Aug_FB_LDA",
+      "fs": 2000,
+      "window_size": 1000,
+      "window_ms": 500.0,
+      "decimation": 2,
+      "eeg_channels": [
+        0,
+        2,
+        3,
+        4,
+        5,
+        6
+      ],
+      "enable_rereference": false,
+      "reference_channels": [
+        1,
+        7
+      ],
+      "enable_notch": true,
+      "notch_hz": 50.0,
+      "notch_q": 30.0,
+      "filter_order": 4,
+      "bands": [
+        [
+          5.0,
+          95.0
+        ],
+        [
+          12.0,
+          95.0
+        ],
+        [
+          19.0,
+          95.0
+        ],
+        [
+          27.0,
+          95.0
+        ],
+        [
+          35.0,
+          95.0
+        ],
+        [
+          43.0,
+          95.0
+        ],
+        [
+          51.0,
+          95.0
+        ],
+        [
+          59.0,
+          95.0
+        ],
+        [
+          67.0,
+          95.0
+        ],
+        [
+          75.0,
+          95.0
+        ]
+      ],
+      "training_blocks": 10,
+      "max_extra_blocks": 2,
+      "train_cue_seconds": [
+        5.0,
+        5.0
+      ],
+      "skip_seconds": 1.0,
+      "min_samples": 20,
+      "lda_oof_folds": 5,
+      "lda_score_mode": "in_sample",
+      "online_mode": "cued",
+      "test_trials_per_target": 8,
+      "online_cue_seconds": [
+        3.0,
+        5.0
+      ],
+      "test_warmup_seconds": 0.5,
+      "feedback": true,
+      "timing_diagnostics": true,
+      "refresh_rate": 120,
+      "frequency": 10.0,
+      "ring_seconds": 2.0,
+      "catchup_max_seconds": 0.02,
+      "catchup_hold_seconds": 0.25,
+      "max_prediction_lag_seconds": 0.1,
+      "fit_timeout_seconds": 600.0,
+      "fit_threads": 1,
+      "save_full_model": true,
+      "fit_shutdown_seconds": 5.0,
+      "no_data_timeout_seconds": 3.0,
+      "seed": 20261104
+    },
+    "hardware_connected": false,
+    "headless": true,
+    "training_feed": "saved EEG, accelerated with consumption barrier",
+    "fit_feed": "synthetic no-stimulus EEG, approximately realtime",
+    "input_file_bytes": 1351691264,
+    "fit_pipeline_seconds": 334.55176639999263,
+    "maximum_backlog_before_feed_seconds": 0.0,
+    "p99_backlog_before_feed_seconds": 0.0,
+    "maximum_input_feed_gap_seconds": 0.10266919998684898,
+    "fit_feed_samples": 669200,
+    "lifecycle": {
+      "snapshot_started": 323582.9083465,
+      "snapshot_sealed": 323582.973747,
+      "fit_started": 323583.3395548,
+      "fit_finished": 323906.2893257,
+      "compact_verified": 323906.3340474,
+      "archive_finished": 323917.0193263,
+      "training_storage_released": 323917.3480144,
+      "worker_finished": 323917.3480183,
+      "worker_exited": 323917.4381658,
+      "model_load_started": 323917.4391649,
+      "model_installed": 323917.4575255
+    },
+    "completed_models": 44,
+    "passed": true,
+    "worker_exitcodes": [
+      0,
+      0
+    ],
+    "training_indices_identical": true,
+    "training_epochs": 5613,
+    "fit_result": {
+      "task_id": "full-500ms",
+      "config": {
+        "task_m": 4,
+        "method": "Aug_FB_LDA",
+        "fs": 2000,
+        "window_size": 1000,
+        "window_ms": 500.0,
+        "decimation": 2,
+        "eeg_channels": [
+          0,
+          2,
+          3,
+          4,
+          5,
+          6
+        ],
+        "enable_rereference": false,
+        "reference_channels": [
+          1,
+          7
+        ],
+        "enable_notch": true,
+        "notch_hz": 50.0,
+        "notch_q": 30.0,
+        "filter_order": 4,
+        "bands": [
+          [
+            5.0,
+            95.0
+          ],
+          [
+            12.0,
+            95.0
+          ],
+          [
+            19.0,
+            95.0
+          ],
+          [
+            27.0,
+            95.0
+          ],
+          [
+            35.0,
+            95.0
+          ],
+          [
+            43.0,
+            95.0
+          ],
+          [
+            51.0,
+            95.0
+          ],
+          [
+            59.0,
+            95.0
+          ],
+          [
+            67.0,
+            95.0
+          ],
+          [
+            75.0,
+            95.0
+          ]
+        ],
+        "training_blocks": 10,
+        "max_extra_blocks": 2,
+        "train_cue_seconds": [
+          5.0,
+          5.0
+        ],
+        "skip_seconds": 1.0,
+        "min_samples": 20,
+        "lda_oof_folds": 5,
+        "lda_score_mode": "in_sample",
+        "online_mode": "cued",
+        "test_trials_per_target": 8,
+        "online_cue_seconds": [
+          3.0,
+          5.0
+        ],
+        "test_warmup_seconds": 0.5,
+        "feedback": true,
+        "timing_diagnostics": true,
+        "refresh_rate": 120,
+        "frequency": 10.0,
+        "ring_seconds": 2.0,
+        "catchup_max_seconds": 0.02,
+        "catchup_hold_seconds": 0.25,
+        "max_prediction_lag_seconds": 0.1,
+        "fit_timeout_seconds": 600.0,
+        "fit_threads": 1,
+        "save_full_model": true,
+        "fit_shutdown_seconds": 5.0,
+        "no_data_timeout_seconds": 3.0,
+        "seed": 20261104
+      },
+      "stacking": {
+        "method": "in_sample",
+        "n_splits": 0,
+        "seed": 20261104,
+        "segment_folds": [],
+        "folds_zero_based": true,
+        "base_refit_on_all_training": false
+      },
+      "counts": [
+        [
+          350,
+          350,
+          351,
+          351
+        ],
+        [
+          352,
+          352,
+          350,
+          350
+        ],
+        [
+          350,
+          350,
+          352,
+          352
+        ],
+        [
+          351,
+          351,
+          351,
+          350
+        ]
+      ],
+      "threadpools": [
+        {
+          "user_api": "blas",
+          "internal_api": "openblas",
+          "num_threads": 1,
+          "prefix": "libscipy_openblas",
+          "filepath": "D:\\experiment\\ssvep_online_lda\\.venv\\Lib\\site-packages\\numpy.libs\\libscipy_openblas64_-b788215d9d47792bcba3a2e2a7114320.dll",
+          "version": "0.3.33.112.0",
+          "threading_layer": "pthreads",
+          "architecture": "Haswell"
+        },
+        {
+          "user_api": "blas",
+          "internal_api": "openblas",
+          "num_threads": 1,
+          "prefix": "libscipy_openblas",
+          "filepath": "D:\\experiment\\ssvep_online_lda\\.venv\\Lib\\site-packages\\scipy.libs\\libscipy_openblas-197ee2fc9b4d071f7e048078cac74115.dll",
+          "version": "0.3.31.dev",
+          "threading_layer": "pthreads",
+          "architecture": "Haswell"
+        },
+        {
+          "user_api": "openmp",
+          "internal_api": "openmp",
+          "num_threads": 1,
+          "prefix": "vcomp",
+          "filepath": "D:\\experiment\\ssvep_online_lda\\.venv\\Lib\\site-packages\\sklearn\\.libs\\vcomp140.dll",
+          "version": null
+        }
+      ],
+      "fit_seconds": 322.9497709000134,
+      "full_archive": true,
+      "completed_models": 44
+    },
+    "inference_bytes": 3886922,
+    "full_model_bytes": 2887901228,
+    "metrics": {
+      "snapshot_ms": 65.40049996692687,
+      "pure_fit_seconds": 322.9497709000134,
+      "compact_export_verify_seconds": 0.04472169996006414,
+      "archive_seconds": 10.685278900025878,
+      "cleanup_seconds": 0.3286880999803543,
+      "exit_seconds": 0.09014749998459592,
+      "model_install_ms": 18.360599991865456,
+      "fit_decoder_batches": 3346,
+      "fit_max_batch_processing_ms": 3.4062000340782106,
+      "fit_max_recorded_backlog_seconds": 0.0,
+      "old_vs_new_max_weight_difference": 0.0
+    },
+    "directory": "online_results\\fit_architecture_validation\\full_500ms"
+  },
+  "forced_termination": {
+    "passed": true,
+    "error": "Model fit exceeded configured timeout Fitting worker cancelled by termination",
+    "directory": "online_results\\fit_architecture_validation\\forced_cancel",
+    "lifecycle": {
+      "task_id": "c8742ae9fce5431e83a5a3cfd8ce8bf9",
+      "events": {
+        "snapshot_started": 323965.6970793,
+        "snapshot_sealed": 323965.7073258,
+        "fit_started": 323965.7919402,
+        "fit_finished": null,
+        "compact_verified": null,
+        "archive_finished": null,
+        "training_storage_released": null,
+        "worker_finished": null,
+        "worker_exited": null,
+        "model_load_started": null,
+        "model_installed": null
+      },
+      "completed_models": 0,
+      "fitter_exitcode": -15,
+      "test_ready_time": null,
+      "online_start": null,
+      "error": "Model fit exceeded configured timeout Fitting worker cancelled by termination"
+    },
+    "temporary_input_exists": false,
+    "temporary_model_exists": false
+  },
+  "previous_offline_benchmark": {
+    "fit_seconds": 323.999962300004,
+    "save_seconds": 6.959751299989875,
+    "fit_and_save_seconds": 330.95971359999385,
+    "fit_calls": 44,
+    "model_bytes": 2887895526
+  },
+  "comparison_note": "Previous benchmark and new concurrent workload are single runs, not a controlled performance comparison. Model weights match exactly; the architecture change targets continuous consumption and model handoff.",
+  "initial_runtime_parameters": {
+    "window_ms": 500,
+    "lda_score_mode": "in_sample",
+    "fit_timeout_seconds": 600.0,
+    "ring_seconds": 120.0,
+    "fit_threads": 1,
+    "save_full_model": true,
+    "fit_shutdown_seconds": 5.0
+  },
+  "pending_validation": [
+    "Amplifier and display: full 100 ms and 500 ms protocols with frame and publication latency checks.",
+    "Repeat full fits to set timeout margin under actual machine load and optional extra training blocks.",
+    "Confirm storage and memory headroom with full-model archival enabled; compare save_full_model=false if archives are unnecessary.",
+    "Hardware disconnect and manual cancellation during fit/save; confirm no stale workers or temporary files.",
+    "Only after stable measurements, consider fit_threads=2 or a smaller ring separately."
+  ],
+  "file_sha256": {
+    "online_core.py": "8b4e5fd83f17b4822320866f519a8f98b6b03473dde12586fc6f545230c89b8d",
+    "online_experiment.py": "a18b88a9424e00d5cae7eb40dd7a33bb81b2cbb3fcae655003d4db701ab00cfc",
+    "fit_runtime.py": "cf1f0b9412602d2e8fec7b5275512f9283c85b7e5ab70899904dc6c8d19dcf75",
+    "test_fit_runtime.py": "796dd72ed7a60dca445214a28d0900b6a746d8de2ad69fc8bbd3dd6b6795fd4e",
+    "online_config.json": "dcc99da814f92b58171684b702cb7e5ea3a463c67e6d5c5e5d8e7540422dd804",
+    "online_config_600hz.json": "2344baf1cd00125e3cac50116adfce18cf530480d55ae0dac35577e306edc986",
+    "README.md": "d31aaefd1f3f64346736232e7b147e3a1b0eaf52110b777e943fd75d94c1f010"
+  }
+}

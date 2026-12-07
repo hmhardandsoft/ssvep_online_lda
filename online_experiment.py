@@ -24,8 +24,11 @@ import joblib
 from threadpoolctl import threadpool_limits
 from util import SharedState
 from timing_diagnostics import TimingDiagnostics
+from gc_runtime import MainThreadGC, GC_POLICIES
 from pipeline_diagnostics import write_pipeline_report
 from render_trace import RenderTraceContext
+from fit_runtime import (FitControl, TrainingStore, CompactBank, fitting_worker,
+                         poll_fitter, clear_fit_temporaries)
 from feedback_progress import PredictionEvents, FeedbackProgress, draw_cue_progress
 from online_core import (Config, METHODS, WAIT, TRAIN, DRAIN, FIT, CATCHUP, ONLINE, END,
                          WAIT_TEST, WARMUP, FLICKER_STAGES, metadata_columns,
@@ -234,29 +237,43 @@ def acquisition_worker(share, cfg, output, simulate, device_name):
             fail(share, output, "recorder_save", exc)
 
 
-def decoder_worker(share, cfg, output, method_order):
+def decoder_worker(share, cfg, output, method_order, fit_control, task_id):
     stream, bank = EpochStream(cfg), EdgeModelBank(cfg)
     models = None
+    store = None
+    sealed = False
     predictions, diagnostics = [], []
     fit_seconds = None
     try:
+        store = TrainingStore(output, cfg)
         with threadpool_limits(limits=1):
             while share.is_running.value:
-                if share.fit_requested.value and models is None:
-                    started = time.perf_counter()
-                    models = fit_lda(bank)
-                    joblib.dump(dict(config=cfg.to_dict(), models=models), Path(output)/"frozen_model.joblib")
-                    fit_seconds = time.perf_counter()-started
+                if share.fit_requested.value and not sealed:
+                    fit_control.mark('snapshot_started')
+                    store.seal(bank, task_id)
+                    sealed = True
+                    fit_control.mark('snapshot_sealed')
+                    fit_control.input_ready.set()
+                if sealed and models is None and fit_control.exited.is_set():
+                    fit_control.mark('model_load_started')
+                    model = CompactBank.load(Path(output)/'inference_model.npz', cfg, task_id)
+                    result = json.loads((Path(output)/'fit_result.json').read_text(encoding='utf-8'))
+                    if result['task_id'] != task_id:
+                        raise RuntimeError('Fit result belongs to another task')
+                    models = {METHODS[0]: model}
+                    bank.stacking = result['stacking']
+                    fit_seconds = result['fit_seconds']
+                    fit_control.mark('model_installed')
                     share.frozen.value = True
-                    print(f"[Decoder] Aug_FB_LDA frozen in {fit_seconds:.3f}s; counts={bank.counts.tolist()}", flush=True)
+                    print(f"[Decoder] Compact LDA installed; fit={fit_seconds:.3f}s", flush=True)
                 start, rows = read_rows(share)
                 if len(rows):
                     processed_at = time.perf_counter()
                     epochs = stream.feed(rows[:, :9], rows[:, 9+len(SharedState.STATE_COLUMNS):])
                     epochs_ready = time.perf_counter()
                     for epoch in epochs:
-                        if epoch.training and not bank.frozen:
-                            bank.collect(epoch)
+                        if epoch.training and not sealed:
+                            bank.collect(store.append(epoch))
                         elif epoch.online and models is not None:
                             trace = dict(prediction_id=len(predictions)+1, decoder_batch_id=len(diagnostics),
                                          classification_start=None, classification_end=None)
@@ -296,7 +313,8 @@ def decoder_worker(share, cfg, output, method_order):
                                 test_id=test_id, method=method, stimulus_id=epoch.stimulus_id,
                                 status="published" if published is not None else "skipped_stale_or_ended"))
                     share.read_idx.value = start+len(rows)
-                    share.train_ready.value = bank.ready()
+                    if not sealed:
+                        share.train_ready.value = bank.ready()
                     processing_end = time.perf_counter()
                     diagnostics.append(dict(decoder_batch_id=len(diagnostics),
                         stage=int(rows[-1, 9+len(SharedState.STATE_COLUMNS)+STAGE]),
@@ -315,6 +333,9 @@ def decoder_worker(share, cfg, output, method_order):
     except BaseException as exc:
         fail(share, output, "decoder", exc)
     finally:
+        bank.samples = bank.labels = bank.groups = None
+        if store is not None:
+            store.close()
         try:
             write_json(Path(output)/"predictions.json", predictions)
             write_csv(Path(output)/"decoder_batches.csv", diagnostics)
@@ -552,6 +573,19 @@ def present_state(share, cfg, schedule, frame, intensities, timestamp):
 
 
 def run_live(cfg, output, simulate=False, headless=False, device_name=None):
+    gc_control = MainThreadGC(cfg.gc_policy)
+    try:
+        return _run_live(cfg, output, gc_control, simulate, headless, device_name)
+    finally:
+        # Independent of window, worker, report and diagnostic cleanup failures.
+        gc_control.restore()
+        try:
+            gc_control.save(output)
+        except Exception as exc:
+            print(f'[GC] Could not save policy record: {exc}', flush=True)
+
+
+def _run_live(cfg, output, gc_control, simulate=False, headless=False, device_name=None):
     if headless and not simulate:
         raise ValueError("--headless is only for synthetic software tests")
     share = OnlineState(cfg)
@@ -560,12 +594,16 @@ def run_live(cfg, output, simulate=False, headless=False, device_name=None):
     feedback_stats = dict(snapshot_misses=0, lost_events=0)
     cached_prediction = (0, 0, None, 0, 0)
     workers, frames, events = [], [], []
+    fit_control, task_id = FitControl(), uuid4().hex
+    fitter = None
+    next_fit_poll = 0.
     stim = graphics = glfw = None
     completed, error = False, None
     schedule = Schedule(cfg)
     online_end = None
     train_ready_time = train_prompt_time = train_space_accepted_at = None
     timing = TimingDiagnostics(cfg.timing_diagnostics)
+    training_gc_prepared = test_gc_prepared = False
     render_trace = RenderTraceContext(output, enabled=cfg.timing_diagnostics)
     try:
         write_json(Path(output)/"test_plan.json", schedule.test_records)
@@ -577,13 +615,17 @@ def run_live(cfg, output, simulate=False, headless=False, device_name=None):
                 raise RuntimeError(f"Display is {stim.refresh_rate} Hz, require {cfg.refresh_rate} Hz")
         render_trace.display(glfw, stim.window if stim else None)
         timing.attach(glfw, stim.window if stim else None)
+        fitter = mp.Process(target=fitting_worker, name='online-fitter',
+                            args=(share,cfg,str(output),fit_control,task_id))
+        fitter.start()
         workers = [mp.Process(target=acquisition_worker, name="online-recorder",
                               args=(share, cfg, str(output), simulate, device_name)),
                    mp.Process(target=decoder_worker, name="online-decoder",
-                              args=(share, cfg, str(output), schedule.method_order))]
+                              args=(share, cfg, str(output), schedule.method_order, fit_control, task_id))]
         for worker in workers:
             worker.start()
-        render_trace.workers(workers)
+        gc_control.checkpoint('workers_started', 'waiting', -1)
+        render_trace.workers([*workers, fitter])
         render_trace.anchor('workers_started')
         render_trace.save()  # Before the initial ready/SPACE screen, never per frame.
         deadline = time.perf_counter()+30
@@ -593,6 +635,10 @@ def run_live(cfg, output, simulate=False, headless=False, device_name=None):
         while True:
             now = time.perf_counter()
             ready = training_ready(share, cfg, now)
+            if ready and not training_gc_prepared:
+                gc_control.prepare('training', 'waiting', -1)
+                training_gc_prepared = True
+                continue  # Fresh timestamp/data check before showing or accepting SPACE.
             if ready and train_ready_time is None:
                 train_ready_time = now
             if ready and (headless or (train_prompt_visible and stim._space_pressed)):
@@ -600,6 +646,8 @@ def run_live(cfg, output, simulate=False, headless=False, device_name=None):
                 break
             if share.failed.value or any(not p.is_alive() for p in workers):
                 raise RuntimeError("Worker failed during startup; see worker error JSON")
+            if not fitter.is_alive():
+                raise RuntimeError('Fitting worker failed during startup')
             if not ready and now > deadline:
                 raise RuntimeError("Amplifier startup timed out")
             if stim:
@@ -632,6 +680,9 @@ def run_live(cfg, output, simulate=False, headless=False, device_name=None):
         while share.is_running.value:
             timing.begin(frame)
             now = time.perf_counter()
+            if now >= next_fit_poll:
+                poll_fitter(fitter, fit_control)
+                next_fit_poll = now + .1
             if share.failed.value or any(not p.is_alive() for p in workers):
                 raise RuntimeError("Worker failed; see worker error JSON")
             if now-share.last_batch.value > cfg.no_data_timeout_seconds:
@@ -646,8 +697,19 @@ def run_live(cfg, output, simulate=False, headless=False, device_name=None):
                 # Software tests have no keyboard; explicitly emulate a NEW key.
                 start_test = now-schedule.test_ready_time >= .25
             schedule.advance(now, share, start_test=start_test)
+            if schedule.stage == TRAIN and last_stage == DRAIN:
+                gc_control.resume_training(timing.presented_stage, frame)
+            timing.stage = STAGES[schedule.stage]
+            if schedule.stage == CATCHUP and not test_gc_prepared:
+                gc_control.prepare('test', 'catchup', frame)
+                test_gc_prepared = True
+                schedule.caught_since = None
+                now = time.perf_counter()  # Never reuse the pre-collection timestamp.
+                if stim:
+                    stim._space_pressed = False
+            gc_control.sample(now, STAGES[schedule.stage], frame)
             lag = (share.buff_idx.value-share.read_idx.value)/cfg.fs
-            if schedule.stage in (WARMUP, ONLINE) and lag > cfg.max_prediction_lag_seconds:
+            if schedule.stage in (FIT, WARMUP, ONLINE) and lag > cfg.max_prediction_lag_seconds:
                 overload_since = now if overload_since is None else overload_since
                 if now-overload_since > cfg.no_data_timeout_seconds:
                     raise RuntimeError("Decoder cannot sustain realtime processing")
@@ -693,6 +755,7 @@ def run_live(cfg, output, simulate=False, headless=False, device_name=None):
                 swap_before = time.perf_counter()
                 glfw.swap_buffers(stim.window)
                 swapped = time.perf_counter()
+                timing.presented(STAGES[schedule.stage], swapped)
                 timing.mark('swap_before', swap_before)
                 timing.mark('swap_after', swapped)
                 glfw.poll_events()
@@ -711,6 +774,7 @@ def run_live(cfg, output, simulate=False, headless=False, device_name=None):
                 headless_deadline += 1/cfg.refresh_rate
                 time.sleep(max(0., headless_deadline-time.perf_counter()))
                 swapped = time.perf_counter()
+                timing.presented(STAGES[schedule.stage], swapped)
                 timing.mark('swap_before', swap_before)
                 timing.mark('swap_after', swapped)
                 timing.mark('poll_end')
@@ -771,6 +835,8 @@ def run_live(cfg, output, simulate=False, headless=False, device_name=None):
                 prediction_read_end=prediction_read_end, feedback_enabled=int(cfg.feedback),
                 intensity=json.dumps(intensities), decoder_backlog_samples=share.buff_idx.value-share.read_idx.value))
             timing.finish()
+            if schedule.stage == DRAIN and last_stage != DRAIN:
+                gc_control.end_stimulus(timing.presented_stage, frame)
             previous_swap, last_stage, previous_segment = swapped, schedule.stage, schedule.segment
             frame += 1
             if schedule.stage == END:
@@ -782,14 +848,22 @@ def run_live(cfg, output, simulate=False, headless=False, device_name=None):
         error = str(exc) or "Interrupted"
         print(f"[Online] {error}", flush=True)
     finally:
-        render_trace.close()  # After the frame loop; ETW end anchor and metadata only.
-        timing.detach()
-        if stim:
-            try:
+        try:
+            if stim:
                 graphics.glClear(graphics.GL_COLOR_BUFFER_BIT)
                 glfw.swap_buffers(stim.window)
-            except Exception:
-                pass
+                timing.presented('ended', time.perf_counter())
+            else:
+                timing.presented('ended', time.perf_counter())
+        except Exception:
+            pass
+        finally:
+            # Even a broken/closed window must not leave process GC disabled.
+            timing.stage = 'ended'
+            gc_control.restore()
+        gc_control.checkpoint('shutdown_restored', timing.presented_stage, timing.frame)
+        timing.detach()
+        render_trace.close()  # After blanking/restoring; ETW metadata only.
         online_end = time.perf_counter()
         feedback.presentation(online_end, None)
         if (schedule.test_index < len(schedule.test_records)
@@ -807,10 +881,18 @@ def run_live(cfg, output, simulate=False, headless=False, device_name=None):
             share.intensities[:] = [0.]*SharedState.MAX_TARGETS
             share.stimulus_intensity.value = 0.
         share.is_running.value = False
+        if fitter is not None and fitter.pid is not None:
+            fitter.join(timeout=cfg.fit_shutdown_seconds)
+            if fitter.is_alive():
+                fitter.terminate()
+                fitter.join(3)
+                error = (error or '') + ' Fitting worker cancelled by termination'
+            elif fitter.exitcode != 0:
+                error = (error or '') + f' Fitting worker exited {fitter.exitcode}'
         for worker in workers:
             if worker.pid is None:
                 continue
-            worker.join(timeout=cfg.fit_timeout_seconds+5 if worker.name == "online-decoder" else 20)
+            worker.join(timeout=20)
             if worker.is_alive():
                 worker.terminate()
                 worker.join(3)
@@ -819,6 +901,16 @@ def run_live(cfg, output, simulate=False, headless=False, device_name=None):
                 error = (error or "") + f" {worker.name} exited {worker.exitcode}"
         if share.failed.value and error is None:
             error = "Worker failed; inspect error JSON"
+        try:
+            if all(not p.is_alive() for p in workers if p.pid is not None) and (fitter is None or not fitter.is_alive()):
+                clear_fit_temporaries(output)
+        except Exception as exc:
+            error = (error or '') + f' Training cleanup failed: {exc}'
+        write_json(Path(output)/'fit_lifecycle.json', dict(task_id=task_id,
+                   events=fit_control.report(), completed_models=fit_control.completed_models.value,
+                   fitter_exitcode=fitter.exitcode if fitter is not None else None,
+                   test_ready_time=schedule.test_ready_time,
+                   online_start=schedule.online_start, error=error))
         if stim:
             glfw.destroy_window(stim.window)
             glfw.terminate()
@@ -1009,6 +1101,8 @@ def main(argv=None):
     parser.add_argument("--skip-seconds", type=float)
     parser.add_argument("--test-warmup-seconds", type=float)
     parser.add_argument("--min-samples", type=int)
+    parser.add_argument('--gc-policy', choices=GC_POLICIES,
+                        help='Main-process GC policy (default: stimulus_paused)')
     parser.add_argument("--timing-diagnostics", action=argparse.BooleanOptionalAction, default=None,
                         help="Main-thread timing, GC and window events (default: enabled)")
     parser.add_argument("--device-name", help="SDK exact amplifier name (not the COM port)")
@@ -1022,7 +1116,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     cfg = Config(**json.loads(args.config.read_text(encoding="utf-8-sig"))) if args.config else Config()
     for key in ("test_trials_per_target", "training_blocks",
-                "skip_seconds", "test_warmup_seconds", "min_samples", "timing_diagnostics"):
+                "skip_seconds", "test_warmup_seconds", "min_samples", "timing_diagnostics", "gc_policy"):
         if getattr(args, key) is not None:
             setattr(cfg, key, getattr(args, key))
     cfg.validate()
