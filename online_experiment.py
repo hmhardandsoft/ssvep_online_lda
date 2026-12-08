@@ -24,6 +24,7 @@ import joblib
 from threadpoolctl import threadpool_limits
 from util import SharedState
 from timing_diagnostics import TimingDiagnostics
+from waiting_diagnostics import WaitingDiagnostics, waiting_sleep, validate_options
 from gc_runtime import MainThreadGC, GC_POLICIES
 from pipeline_diagnostics import write_pipeline_report
 from render_trace import RenderTraceContext
@@ -572,10 +573,13 @@ def present_state(share, cfg, schedule, frame, intensities, timestamp):
         share.stimulus_intensity.value = intensities[0]
 
 
-def run_live(cfg, output, simulate=False, headless=False, device_name=None):
+def run_live(cfg, output, simulate=False, headless=False, device_name=None,
+             display_only=False, waiting_sleep_ms=10.):
+    validate_options(display_only, waiting_sleep_ms, simulate, headless)
     gc_control = MainThreadGC(cfg.gc_policy)
     try:
-        return _run_live(cfg, output, gc_control, simulate, headless, device_name)
+        return _run_live(cfg, output, gc_control, simulate, headless, device_name,
+                         display_only, waiting_sleep_ms)
     finally:
         # Independent of window, worker, report and diagnostic cleanup failures.
         gc_control.restore()
@@ -585,7 +589,8 @@ def run_live(cfg, output, simulate=False, headless=False, device_name=None):
             print(f'[GC] Could not save policy record: {exc}', flush=True)
 
 
-def _run_live(cfg, output, gc_control, simulate=False, headless=False, device_name=None):
+def _run_live(cfg, output, gc_control, simulate=False, headless=False, device_name=None,
+              display_only=False, waiting_sleep_ms=10.):
     if headless and not simulate:
         raise ValueError("--headless is only for synthetic software tests")
     share = OnlineState(cfg)
@@ -600,13 +605,20 @@ def _run_live(cfg, output, gc_control, simulate=False, headless=False, device_na
     stim = graphics = glfw = None
     completed, error = False, None
     schedule = Schedule(cfg)
+    if display_only:
+        schedule.test_records = []  # No model fit, test predictions or accuracy in this mode.
     online_end = None
     train_ready_time = train_prompt_time = train_space_accepted_at = None
     timing = TimingDiagnostics(cfg.timing_diagnostics)
+    waiting_timing = WaitingDiagnostics(cfg.timing_diagnostics)
     training_gc_prepared = test_gc_prepared = False
     render_trace = RenderTraceContext(output, enabled=cfg.timing_diagnostics)
     try:
-        write_json(Path(output)/"test_plan.json", schedule.test_records)
+        write_json(Path(output)/"run_options.json", dict(
+            display_only=display_only, waiting_sleep_ms=waiting_sleep_ms,
+            simulated=simulate, headless=headless, waiting_diagnostics=cfg.timing_diagnostics))
+        if not display_only:
+            write_json(Path(output)/"test_plan.json", schedule.test_records)
         if not headless:
             import glfw
             import SSVEP_stimulator as graphics
@@ -615,17 +627,18 @@ def _run_live(cfg, output, gc_control, simulate=False, headless=False, device_na
                 raise RuntimeError(f"Display is {stim.refresh_rate} Hz, require {cfg.refresh_rate} Hz")
         render_trace.display(glfw, stim.window if stim else None)
         timing.attach(glfw, stim.window if stim else None)
-        fitter = mp.Process(target=fitting_worker, name='online-fitter',
-                            args=(share,cfg,str(output),fit_control,task_id))
-        fitter.start()
-        workers = [mp.Process(target=acquisition_worker, name="online-recorder",
-                              args=(share, cfg, str(output), simulate, device_name)),
-                   mp.Process(target=decoder_worker, name="online-decoder",
-                              args=(share, cfg, str(output), schedule.method_order, fit_control, task_id))]
-        for worker in workers:
-            worker.start()
+        if not display_only:
+            fitter = mp.Process(target=fitting_worker, name='online-fitter',
+                                args=(share,cfg,str(output),fit_control,task_id))
+            fitter.start()
+            workers = [mp.Process(target=acquisition_worker, name="online-recorder",
+                                  args=(share, cfg, str(output), simulate, device_name)),
+                       mp.Process(target=decoder_worker, name="online-decoder",
+                                  args=(share, cfg, str(output), schedule.method_order, fit_control, task_id))]
+            for worker in workers:
+                worker.start()
         gc_control.checkpoint('workers_started', 'waiting', -1)
-        render_trace.workers([*workers, fitter])
+        render_trace.workers([*workers, *([fitter] if fitter is not None else [])])
         render_trace.anchor('workers_started')
         render_trace.save()  # Before the initial ready/SPACE screen, never per frame.
         deadline = time.perf_counter()+30
@@ -634,7 +647,7 @@ def _run_live(cfg, output, gc_control, simulate=False, headless=False, device_na
         train_ready_time = train_prompt_time = train_space_accepted_at = None
         while True:
             now = time.perf_counter()
-            ready = training_ready(share, cfg, now)
+            ready = display_only or training_ready(share, cfg, now)
             if ready and not training_gc_prepared:
                 gc_control.prepare('training', 'waiting', -1)
                 training_gc_prepared = True
@@ -646,7 +659,7 @@ def _run_live(cfg, output, gc_control, simulate=False, headless=False, device_na
                 break
             if share.failed.value or any(not p.is_alive() for p in workers):
                 raise RuntimeError("Worker failed during startup; see worker error JSON")
-            if not fitter.is_alive():
+            if fitter is not None and not fitter.is_alive():
                 raise RuntimeError('Fitting worker failed during startup')
             if not ready and now > deadline:
                 raise RuntimeError("Amplifier startup timed out")
@@ -654,7 +667,9 @@ def _run_live(cfg, output, gc_control, simulate=False, headless=False, device_na
                 if glfw.window_should_close(stim.window):
                     return_code = 0
                     break
+                waiting_timing.begin()
                 graphics.glClear(graphics.GL_COLOR_BUFFER_BIT)
+                waiting_timing.mark('clear_end')
                 if ready:
                     if not train_prompt_visible:
                         stim._space_pressed = False  # Discard any key pressed during connection/warmup.
@@ -662,12 +677,19 @@ def _run_live(cfg, output, gc_control, simulate=False, headless=False, device_na
                     stim._draw_centered_text_5x7("PRESS SPACE TO START", pixel_size=3.)
                 else:
                     stim._space_pressed = False
+                waiting_timing.mark('draw_end')
+                waiting_timing.mark('swap_before')
                 glfw.swap_buffers(stim.window)
+                waiting_timing.mark('swap_after')
                 if ready and not train_prompt_visible:
                     train_prompt_time = time.perf_counter()
                 glfw.poll_events()
                 train_prompt_visible = bool(ready)
-            time.sleep(.01)
+                waiting_timing.mark('poll_end')
+                waiting_timing.mark('prompt_visible', int(train_prompt_visible))
+            waiting_timing.mark('sleep_before')
+            waiting_sleep(waiting_sleep_ms)
+            waiting_timing.mark('sleep_after')
         if return_code is not None:
             return return_code
         share.start_requested.value = True
@@ -680,12 +702,12 @@ def _run_live(cfg, output, gc_control, simulate=False, headless=False, device_na
         while share.is_running.value:
             timing.begin(frame)
             now = time.perf_counter()
-            if now >= next_fit_poll:
+            if fitter is not None and now >= next_fit_poll:
                 poll_fitter(fitter, fit_control)
                 next_fit_poll = now + .1
             if share.failed.value or any(not p.is_alive() for p in workers):
                 raise RuntimeError("Worker failed; see worker error JSON")
-            if now-share.last_batch.value > cfg.no_data_timeout_seconds:
+            if not display_only and now-share.last_batch.value > cfg.no_data_timeout_seconds:
                 raise RuntimeError("No fresh amplifier data")
             if stim and glfw.window_should_close(stim.window):
                 break
@@ -839,7 +861,7 @@ def _run_live(cfg, output, gc_control, simulate=False, headless=False, device_na
                 gc_control.end_stimulus(timing.presented_stage, frame)
             previous_swap, last_stage, previous_segment = swapped, schedule.stage, schedule.segment
             frame += 1
-            if schedule.stage == END:
+            if schedule.stage == END or (display_only and schedule.stage == DRAIN):
                 completed = True
                 break
         if share.failed.value:
@@ -906,84 +928,107 @@ def _run_live(cfg, output, gc_control, simulate=False, headless=False, device_na
                 clear_fit_temporaries(output)
         except Exception as exc:
             error = (error or '') + f' Training cleanup failed: {exc}'
-        write_json(Path(output)/'fit_lifecycle.json', dict(task_id=task_id,
-                   events=fit_control.report(), completed_models=fit_control.completed_models.value,
-                   fitter_exitcode=fitter.exitcode if fitter is not None else None,
-                   test_ready_time=schedule.test_ready_time,
-                   online_start=schedule.online_start, error=error))
+        if not display_only:
+            write_json(Path(output)/'fit_lifecycle.json', dict(task_id=task_id,
+                       events=fit_control.report(), completed_models=fit_control.completed_models.value,
+                       fitter_exitcode=fitter.exitcode if fitter is not None else None,
+                       test_ready_time=schedule.test_ready_time,
+                       online_start=schedule.online_start, error=error))
         if stim:
             glfw.destroy_window(stim.window)
             glfw.terminate()
-        prediction_file = Path(output)/"predictions.json"
-        predictions = json.loads(prediction_file.read_text(encoding="utf-8")) if prediction_file.exists() else []
-        # Workers are stopped: drain final events without adding a draw-thread wait.
-        final_events, feedback_cursor, lost = share.feedback_events.read_since(feedback_cursor)
-        feedback_stats['lost_events'] += lost
-        feedback.consume(final_events, time.perf_counter(), lost)
-        write_json(Path(output)/'feedback_segments.json', feedback.segments)
-        feedback_stats.update(schema_version=1, mode='cue_progress_v1',
-            invalid_reason=feedback.invalid_reason, published_events_read=feedback_cursor,
-            segment_count=len(feedback.segments), simulated=simulate,
-            description='Correct held-publication time / fixed planned scored duration; no switch exclusion.')
-        for field in ('feedback_snapshot_seconds', 'feedback_compute_seconds', 'feedback_draw_seconds'):
-            values = [f[field] for f in frames]
-            feedback_stats[field] = dict(p95=float(np.percentile(values, 95)) if values else None,
-                                         maximum=max(values, default=None))
-        write_json(Path(output)/'feedback_summary.json', feedback_stats)
-        tests = []
-        for record in schedule.test_records:
-            item = dict(record)
-            start, stop = item["online_start"], item["online_end"]
-            published = [(p["publication_time"], p["prediction"]) for p in predictions
-                         if p["publication_time"] is not None and p["test_id"] == item["test_id"]]
-            cues = [(e["time"], e["cue"]) for e in events
-                    if e["stage"] == "online" and e["test_id"] == item["test_id"]]
-            item["prediction_count"] = len(published)
-            item["test_start_input"] = "automatic_synthetic_test" if headless else "space_key"
-            item["warmup_actual_seconds"] = (start-item["stimulus_start"]
-                if start is not None and item["stimulus_start"] is not None else None)
-            item["completed"] = (stop is not None and item["stop_reason"] == "completed_cue_count"
-                                 and item["completed_per_target"] == [cfg.test_trials_per_target]*4)
-            item["balanced_completed_trials"] = len(set(item["completed_per_target"])) == 1
-            item.update(time_accuracy(cues, published, start or online_end, stop or online_end,
-                                      cfg.online_mode == "cued"))
-            tests.append(item)
-        intervals = [f["interval"] for f in frames if f["interval"] is not None]
-        training_segments_presented = sum(e["stage"] == "training" for e in events)
-        summary = dict(feedback_schema_version=1, feedback_mode='cue_progress_v1',
-                       pipeline_diagnostics_schema=1, completed=completed and error is None, error=error, simulated=simulate,
-                       headless=headless, physical_display_timing_verified=False,
-                       model_frozen=bool(share.frozen.value), training_blocks_scheduled=schedule.blocks,
-                       training_blocks_used=(training_segments_presented+cfg.task_m-1)//cfg.task_m,
-                       training_segments_presented=training_segments_presented,
-                       train_ready_time=train_ready_time, train_prompt_time=train_prompt_time,
-                       train_space_accepted_at=train_space_accepted_at,
-                       test_seed=schedule.test_seed, test_method_order=schedule.method_order,
-                       tests=tests, online_stop_mode="segments",
-                       metadata_columns=metadata_columns(cfg.task_m), stage_codes=dict(enumerate(STAGES)),
-                       accuracy_basis="held decoder output at host publication time; cue at software swap return",
-                       prediction_count=sum(t["prediction_count"] for t in tests), config=cfg.to_dict(),
-                       frame_interval_p95_ms=float(np.percentile(intervals, 95)*1000) if intervals else None,
-                       long_frame_intervals=sum(t>1.5/cfg.refresh_rate for t in intervals))
+        if display_only:
+            intervals = [f['interval'] for f in frames if f['interval'] is not None]
+            summary = dict(schema_version=1, mode='display_only', display_only=True,
+                waiting_sleep_ms=waiting_sleep_ms, completed=completed and error is None,
+                error=error, simulated=False, headless=False,
+                physical_display_timing_verified=False, config=cfg.to_dict(),
+                training_blocks_scheduled=schedule.blocks,
+                training_segments_presented=sum(e['stage']=='training' for e in events),
+                train_ready_time=train_ready_time, train_prompt_time=train_prompt_time,
+                train_space_accepted_at=train_space_accepted_at,
+                frame_interval_p95_ms=float(np.percentile(intervals,95)*1000) if intervals else None,
+                long_frame_intervals=sum(t>1.5/cfg.refresh_rate for t in intervals),
+                note='Display diagnostic only; no acquisition, EEG processing, model or accuracy.')
+        else:
+            prediction_file = Path(output)/"predictions.json"
+            predictions = json.loads(prediction_file.read_text(encoding="utf-8")) if prediction_file.exists() else []
+            # Workers are stopped: drain final events without adding a draw-thread wait.
+            final_events, feedback_cursor, lost = share.feedback_events.read_since(feedback_cursor)
+            feedback_stats['lost_events'] += lost
+            feedback.consume(final_events, time.perf_counter(), lost)
+            write_json(Path(output)/'feedback_segments.json', feedback.segments)
+            feedback_stats.update(schema_version=1, mode='cue_progress_v1',
+                invalid_reason=feedback.invalid_reason, published_events_read=feedback_cursor,
+                segment_count=len(feedback.segments), simulated=simulate,
+                description='Correct held-publication time / fixed planned scored duration; no switch exclusion.')
+            for field in ('feedback_snapshot_seconds', 'feedback_compute_seconds', 'feedback_draw_seconds'):
+                values = [f[field] for f in frames]
+                feedback_stats[field] = dict(p95=float(np.percentile(values, 95)) if values else None,
+                                             maximum=max(values, default=None))
+            write_json(Path(output)/'feedback_summary.json', feedback_stats)
+            tests = []
+            for record in schedule.test_records:
+                item = dict(record)
+                start, stop = item["online_start"], item["online_end"]
+                published = [(p["publication_time"], p["prediction"]) for p in predictions
+                             if p["publication_time"] is not None and p["test_id"] == item["test_id"]]
+                cues = [(e["time"], e["cue"]) for e in events
+                        if e["stage"] == "online" and e["test_id"] == item["test_id"]]
+                item["prediction_count"] = len(published)
+                item["test_start_input"] = "automatic_synthetic_test" if headless else "space_key"
+                item["warmup_actual_seconds"] = (start-item["stimulus_start"]
+                    if start is not None and item["stimulus_start"] is not None else None)
+                item["completed"] = (stop is not None and item["stop_reason"] == "completed_cue_count"
+                                     and item["completed_per_target"] == [cfg.test_trials_per_target]*4)
+                item["balanced_completed_trials"] = len(set(item["completed_per_target"])) == 1
+                item.update(time_accuracy(cues, published, start or online_end, stop or online_end,
+                                          cfg.online_mode == "cued"))
+                tests.append(item)
+            intervals = [f["interval"] for f in frames if f["interval"] is not None]
+            training_segments_presented = sum(e["stage"] == "training" for e in events)
+            summary = dict(feedback_schema_version=1, feedback_mode='cue_progress_v1',
+                           pipeline_diagnostics_schema=1, completed=completed and error is None, error=error, simulated=simulate,
+                           headless=headless, physical_display_timing_verified=False,
+                           model_frozen=bool(share.frozen.value), training_blocks_scheduled=schedule.blocks,
+                           training_blocks_used=(training_segments_presented+cfg.task_m-1)//cfg.task_m,
+                           training_segments_presented=training_segments_presented,
+                           train_ready_time=train_ready_time, train_prompt_time=train_prompt_time,
+                           train_space_accepted_at=train_space_accepted_at,
+                           test_seed=schedule.test_seed, test_method_order=schedule.method_order,
+                           tests=tests, online_stop_mode="segments",
+                           metadata_columns=metadata_columns(cfg.task_m), stage_codes=dict(enumerate(STAGES)),
+                           accuracy_basis="held decoder output at host publication time; cue at software swap return",
+                           prediction_count=sum(t["prediction_count"] for t in tests), config=cfg.to_dict(),
+                           frame_interval_p95_ms=float(np.percentile(intervals, 95)*1000) if intervals else None,
+                           long_frame_intervals=sum(t>1.5/cfg.refresh_rate for t in intervals))
+        summary.update(display_only=display_only, waiting_sleep_ms=waiting_sleep_ms,
+            train_wait_seconds=(train_space_accepted_at-train_prompt_time
+                if train_space_accepted_at is not None and train_prompt_time is not None else None))
         write_json(Path(output)/"summary.json", summary)
         write_json(Path(output)/"events.json", events)
         write_csv(Path(output)/"frames.csv", frames)
-        try:
-            from verify_feedback_run import verify
-            verify(output)
-        except Exception as exc:
-            write_json(Path(output)/'feedback_validation_error.json', dict(error=str(exc)))
+        if not display_only:
+            try:
+                from verify_feedback_run import verify
+                verify(output)
+            except Exception as exc:
+                write_json(Path(output)/'feedback_validation_error.json', dict(error=str(exc)))
         timing.save(output, frames, cfg.refresh_rate, headless=headless)
-        # Offline only: never modify experimental completion or predictions on report failure.
-        try:
-            write_pipeline_report(output)
-        except Exception as exc:
-            write_json(Path(output)/"pipeline_timing_error.json", dict(error=str(exc)))
-            print(f"[Diagnostics] Pipeline report failed: {exc}", flush=True)
-        print(f"[Online] Results: {output}\n" + json.dumps([
-            dict(method=t["method"], time_accuracy=t["time_accuracy"],
-                 time_accuracy_excluding_switch_1s=t["switch_excluded_1s"]["time_accuracy"])
-            for t in tests]), flush=True)
+        waiting_timing.save(output, waiting_sleep_ms, train_prompt_time, train_space_accepted_at)
+        if not display_only:
+            # Offline only: never modify experimental completion or predictions on report failure.
+            try:
+                write_pipeline_report(output)
+            except Exception as exc:
+                write_json(Path(output)/"pipeline_timing_error.json", dict(error=str(exc)))
+                print(f"[Diagnostics] Pipeline report failed: {exc}", flush=True)
+            print(f"[Online] Results: {output}\n" + json.dumps([
+                dict(method=t["method"], time_accuracy=t["time_accuracy"],
+                     time_accuracy_excluding_switch_1s=t["switch_excluded_1s"]["time_accuracy"])
+                for t in tests]), flush=True)
+        else:
+            print(f"[Display-only] Results: {output}; completed={summary['completed']}", flush=True)
     return 1 if error else 0
 
 
@@ -1106,6 +1151,10 @@ def main(argv=None):
     parser.add_argument("--timing-diagnostics", action=argparse.BooleanOptionalAction, default=None,
                         help="Main-thread timing, GC and window events (default: enabled)")
     parser.add_argument("--device-name", help="SDK exact amplifier name (not the COM port)")
+    parser.add_argument('--display-only', action='store_true',
+                        help='Display training cues only; no acquisition/decoder/fitter; SPACE still required')
+    parser.add_argument('--waiting-sleep-ms', type=float, default=10.,
+                        help='Extra sleep per startup waiting iteration (default 10; 0 skips sleep entirely)')
     parser.add_argument("--simulate", action="store_true", help="Synthetic EEG, no amplifier; not a performance validation")
     parser.add_argument("--headless", action="store_true", help="Synthetic test only; no display")
     parser.add_argument("--output", type=Path)
@@ -1114,6 +1163,12 @@ def main(argv=None):
     parser.add_argument("--replay-train-segments", type=int,
                         help="Whole calibration segments (default: training_blocks * task_m)")
     args = parser.parse_args(argv)
+    try:
+        validate_options(args.display_only, args.waiting_sleep_ms, args.simulate, args.headless)
+    except ValueError as exc:
+        parser.error(str(exc))
+    if args.replay_eeg and (args.display_only or args.waiting_sleep_ms != 10.):
+        parser.error('Display/waiting diagnostic options cannot be used with replay')
     cfg = Config(**json.loads(args.config.read_text(encoding="utf-8-sig"))) if args.config else Config()
     for key in ("test_trials_per_target", "training_blocks",
                 "skip_seconds", "test_warmup_seconds", "min_samples", "timing_diagnostics", "gc_policy"):
@@ -1132,7 +1187,8 @@ def main(argv=None):
         train_segments = (args.replay_train_segments if args.replay_train_segments is not None
                           else cfg.training_blocks*cfg.task_m)
         return run_replay(cfg, output, args.replay_eeg, args.replay_states, train_segments)
-    return run_live(cfg, output, args.simulate, args.headless, args.device_name)
+    return run_live(cfg, output, args.simulate, args.headless, args.device_name,
+                    args.display_only, args.waiting_sleep_ms)
 
 
 if __name__ == "__main__":

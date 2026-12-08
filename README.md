@@ -145,3 +145,52 @@ uv run --locked python .\verify_feedback_run.py .\online_results\YOUR_RUN
 实机验证先保持 `fit_threads=1`、`ring_seconds=120`、`save_full_model=true`，分别完成 100 ms 和 500 ms 的全通道、全频带、完整训练及测试。检查 FIT 阶段的 `decoder_batches.csv` 是否持续消费且索引连续、积压是否稳定，核对生命周期中进程退出早于模型安装和测试准备。检查训练阶段映射文件写入、完整模型归档时的内存/磁盘压力，以及正式测试的首条有效预测、发布延迟、丢弃陈旧预测数和长帧。内存映射训练文件需要本地磁盘空间，500 ms 下还应同时预留完整模型和记录文件的空间。
 
 然后重复试验确定 FIT 总耗时余量和 `fit_timeout_seconds`；仅在单线程确实过慢且采集/滤波时序有余量时比较 `fit_threads=2`。是否保留完整模型归档、是否缩小环形缓冲区应分别验证，不同时调整。另需验证放大器断连、FIT 中退出和故意短超时后的进程退出、错误日志及临时文件清理。硬件刺激时序、光电时序及真实 EEG 准确率不由 headless 模拟验证。
+
+## 显示启动异常：四条件对照
+
+新增 `--display-only`：不启动采集、解码或拟合进程。保留同一窗口、训练cue序列、绘制函数、主循环、GC策略和空格开始操作；默认40段、约200秒的训练画面完成后，呈现空白收尾帧并退出。不生成EEG、模型、预测或准确率。
+
+新增 `--waiting-sleep-ms`（默认10）：只改变训练前等待循环末尾的额外休眠，必须为有限非负数。0表示完全跳过休眠调用，不调用 `sleep(0)`。两种条件的绘制API顺序相同，测试前等待流程不变。这次未增加预热。
+
+`--display-only` 不能与 `--simulate`、`--headless` 或离线回放同时使用。正式对照不使用模拟EEG或无窗口模式。
+
+在项目目录打开PowerShell，先定义四组共同参数：
+
+```powershell
+$common = @('--config', '.\online_config_600hz.json', '--training-blocks', '10', '--gc-policy', 'stimulus_paused', '--timing-diagnostics')
+
+# A：完整空采，等待每轮额外休眠10 ms
+.\.venv\Scripts\python.exe .\online_experiment.py @common --waiting-sleep-ms 10
+
+# B：仅显示，等待每轮额外休眠10 ms
+.\.venv\Scripts\python.exe .\online_experiment.py @common --display-only --waiting-sleep-ms 10
+
+# C：完整空采，等待不额外休眠
+.\.venv\Scripts\python.exe .\online_experiment.py @common --waiting-sleep-ms 0
+
+# D：仅显示，等待不额外休眠
+.\.venv\Scripts\python.exe .\online_experiment.py @common --display-only --waiting-sleep-ms 0
+```
+
+配置固定为600 Hz、100 ms，四组使用相同训练序列种子。每次只执行一场，结束后再运行下一场。不指定 `--output` 会自动创建唯一结果目录；指定时必须是尚不存在的目录。A/C继续完成原有拟合、等待测试与在线测试，B/D在训练显示结束后退出。
+
+建议每组3次，共12场：第一轮 A→B→C→D；第二轮 C→D→A→B；第三轮 B→A→D→C。记录条件、运行顺序及输出目录，尽量保持场间休息时间一致。每场在开始提示首次出现后约10秒按空格；A/C测试前按原流程操作。“总等待约10秒”和“每轮休眠10 ms”是两个不同量。
+
+A/B、C/D比较后台处理负载；A/C、B/D比较等待休眠。第一轮先不改变其他显示设置，不加入预热。
+
+新增输出：
+
+- `run_options.json`：保存 `display_only`、`waiting_sleep_ms` 和模拟/无窗口标志；与算法 `config.json` 分开，保持旧配置和回放兼容。
+- `waiting_frame_timing.csv`：训练前等待的清屏、提示绘制、swap、事件处理和实际休眠时间戳。使用内存缓冲，结束后写入。
+- `waiting_timing_summary.json`：等待帧间隔、clear/swap/休眠耗时及提示出现到空格接受的时间。
+- `summary.json`：增加 `display_only`、`waiting_sleep_ms`、`train_wait_seconds`；仅显示summary不包含模型/测试准确率。
+
+等待诊断随 `--timing-diagnostics` 开关控制，单独保存，不混入训练帧日志或刺激长帧统计。600 Hz时刺激长帧阈值仍为软件相邻swap返回间隔大于2.5 ms。比较训练0–5、5–10、10–20秒和20秒后的平均帧率、长帧比例及clear/swap耗时。仅显示结果直接查看 `timing_diagnostics_summary.json`，不要对其运行EEG回放或反馈准确率校验。
+
+软件验证：
+
+```powershell
+.\.venv\Scripts\python.exe -m unittest test_display_only test_online_experiment test_timing_diagnostics test_gc_runtime test_pipeline_diagnostics -v
+```
+
+新增测试使用虚拟时钟和显示替身，检查两种等待条件、无工作进程、训练cue/亮度、关闭和异常保存、GC恢复及诊断开关。软件测试不证明600 Hz实机时序改善，需按上述四条件复测。
