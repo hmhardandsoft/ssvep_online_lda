@@ -15,3 +15,12 @@ Dataset/
 *.etl
 *.etl.*
 render_traces/
+
+# Local tests, analysis outputs and scratch work (keep already tracked files).
+test_*.py
+*_test.py
+tests/
+.test_tmp/
+/analysis_*/
+smoke_*/
+*.npy

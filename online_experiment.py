@@ -574,7 +574,7 @@ def present_state(share, cfg, schedule, frame, intensities, timestamp):
 
 
 def run_live(cfg, output, simulate=False, headless=False, device_name=None,
-             display_only=False, waiting_sleep_ms=10.):
+             display_only=False, waiting_sleep_ms=0.):
     validate_options(display_only, waiting_sleep_ms, simulate, headless)
     gc_control = MainThreadGC(cfg.gc_policy)
     try:
@@ -590,9 +590,10 @@ def run_live(cfg, output, simulate=False, headless=False, device_name=None,
 
 
 def _run_live(cfg, output, gc_control, simulate=False, headless=False, device_name=None,
-              display_only=False, waiting_sleep_ms=10.):
+              display_only=False, waiting_sleep_ms=0.):
     if headless and not simulate:
         raise ValueError("--headless is only for synthetic software tests")
+    effective_waiting_sleep_ms = 10. if headless and waiting_sleep_ms == 0 else waiting_sleep_ms
     share = OnlineState(cfg)
     feedback = FeedbackProgress()
     feedback_cursor = 0
@@ -616,7 +617,8 @@ def _run_live(cfg, output, gc_control, simulate=False, headless=False, device_na
     try:
         write_json(Path(output)/"run_options.json", dict(
             display_only=display_only, waiting_sleep_ms=waiting_sleep_ms,
-            simulated=simulate, headless=headless, waiting_diagnostics=cfg.timing_diagnostics))
+            simulated=simulate, headless=headless, waiting_diagnostics=cfg.timing_diagnostics,
+            effective_waiting_sleep_ms=effective_waiting_sleep_ms))
         if not display_only:
             write_json(Path(output)/"test_plan.json", schedule.test_records)
         if not headless:
@@ -688,7 +690,7 @@ def _run_live(cfg, output, gc_control, simulate=False, headless=False, device_na
                 waiting_timing.mark('poll_end')
                 waiting_timing.mark('prompt_visible', int(train_prompt_visible))
             waiting_timing.mark('sleep_before')
-            waiting_sleep(waiting_sleep_ms)
+            waiting_sleep(effective_waiting_sleep_ms)
             waiting_timing.mark('sleep_after')
         if return_code is not None:
             return return_code
@@ -1153,8 +1155,8 @@ def main(argv=None):
     parser.add_argument("--device-name", help="SDK exact amplifier name (not the COM port)")
     parser.add_argument('--display-only', action='store_true',
                         help='Display training cues only; no acquisition/decoder/fitter; SPACE still required')
-    parser.add_argument('--waiting-sleep-ms', type=float, default=10.,
-                        help='Extra sleep per startup waiting iteration (default 10; 0 skips sleep entirely)')
+    parser.add_argument('--waiting-sleep-ms', type=float, default=0.,
+                        help='Extra sleep per startup waiting iteration (default 0; no extra sleep with a display)')
     parser.add_argument("--simulate", action="store_true", help="Synthetic EEG, no amplifier; not a performance validation")
     parser.add_argument("--headless", action="store_true", help="Synthetic test only; no display")
     parser.add_argument("--output", type=Path)
@@ -1167,7 +1169,7 @@ def main(argv=None):
         validate_options(args.display_only, args.waiting_sleep_ms, args.simulate, args.headless)
     except ValueError as exc:
         parser.error(str(exc))
-    if args.replay_eeg and (args.display_only or args.waiting_sleep_ms != 10.):
+    if args.replay_eeg and (args.display_only or args.waiting_sleep_ms != 0.):
         parser.error('Display/waiting diagnostic options cannot be used with replay')
     cfg = Config(**json.loads(args.config.read_text(encoding="utf-8-sig"))) if args.config else Config()
     for key in ("test_trials_per_target", "training_blocks",

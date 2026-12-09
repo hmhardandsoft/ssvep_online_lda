@@ -150,7 +150,7 @@ uv run --locked python .\verify_feedback_run.py .\online_results\YOUR_RUN
 
 新增 `--display-only`：不启动采集、解码或拟合进程。保留同一窗口、训练cue序列、绘制函数、主循环、GC策略和空格开始操作；默认40段、约200秒的训练画面完成后，呈现空白收尾帧并退出。不生成EEG、模型、预测或准确率。
 
-新增 `--waiting-sleep-ms`（默认10）：只改变训练前等待循环末尾的额外休眠，必须为有限非负数。0表示完全跳过休眠调用，不调用 `sleep(0)`。两种条件的绘制API顺序相同，测试前等待流程不变。这次未增加预热。
+新增 `--waiting-sleep-ms`（默认0）：只改变训练前等待循环末尾的额外休眠，必须为有限非负数。0表示完全跳过休眠调用，不调用 `sleep(0)`。两种条件的绘制API顺序相同，测试前等待流程不变。未增加预热。无窗口模拟没有垂直同步，参数为0时仍使用10 ms轮询休眠；`run_options.json` 的 `effective_waiting_sleep_ms` 记录实际值。
 
 `--display-only` 不能与 `--simulate`、`--headless` 或离线回放同时使用。正式对照不使用模拟EEG或无窗口模式。
 
